@@ -37,7 +37,7 @@ repos:
     rev: v3.15.1
     hooks:
       - id: pyupgrade
-        args: [--py313-plus]
+        args: [--py312-plus]
   
   # Remove unused imports and variables
   - repo: https://github.com/PyCQA/autoflake

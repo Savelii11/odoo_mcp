@@ -61,7 +61,7 @@ dev-dependencies = [
 ]
 
 [tool.ruff]
-target-version = "py313"
+target-version = "py312"
 line-length = 88
 select = [
     "E",   # pycodestyle errors
