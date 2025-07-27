@@ -89,4 +89,4 @@ dmypy.json
 *.ipynb
 
 # UV
-.python-version
+.python-versionnode_modules/
