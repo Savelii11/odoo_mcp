@@ -141,12 +141,13 @@ else:
     model = os.getenv("OPENAI_MODEL", "gpt-4o")
 ```
 
-### Tool Usage Display
-**Track AI Actions**: See exactly which MCP tools the AI uses:
-- Tool usage displayed in chat for each response
-- Collapsible expander shows tool names and arguments
-- Pretty-printed JSON for easy reading
-- Historical tool usage preserved in chat history
+### Real-Time Tool Usage Display
+**Track AI Actions in Real-Time**: See MCP tools as they are being used:
+- **Live Updates**: Tools appear instantly as they're called
+- **Expanded View**: Each tool shows with its arguments while running
+- **Pretty JSON**: Arguments are formatted for easy reading
+- **Historical View**: Tool usage preserved in chat history
+- **Streaming Support**: Uses OpenAI Agents SDK streaming for real-time updates
 
 ### Extended Conversations
 **Longer Interactions**: Now supports up to 40 turns (increased from default):

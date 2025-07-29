@@ -37,10 +37,10 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 
 
-def run_query(query):
-    """Run a query using the agent (synchronous wrapper)"""
+def run_query_streaming(query):
+    """Run a query using the agent with streaming (synchronous wrapper)"""
 
-    async def _run_query():
+    async def _run_query_streaming():
         try:
             # Use proven async context manager pattern
             async with MCPServerStdio(
@@ -86,39 +86,53 @@ def run_query(query):
                     mcp_servers=[mcp_server],
                 )
 
-                result = await Runner.run(
+                # Use streaming mode
+                result = Runner.run_streamed(
                     agent,
                     query,
                     max_turns=40,  # Increased from default to allow more complex interactions
                 )
 
-                # Extract response and tool usage information
-                if hasattr(result, "final_output"):
-                    response = result.final_output
-                elif hasattr(result, "messages") and result.messages:
-                    response = result.messages[-1].content
-                else:
-                    response = str(result)
-
-                # Extract tool usage from result
+                # Stream data containers
                 tool_calls = []
+                messages = []
+                final_response = ""
 
-                # Check new_items for tool calls (ToolCallItem type)
-                if hasattr(result, "new_items"):
-                    for item in result.new_items:
-                        # Check if it's a ToolCallItem
-                        if type(item).__name__ == "ToolCallItem" and hasattr(item, "raw_item"):
-                            raw = item.raw_item
-                            # Direct access to name and arguments on raw_item
-                            if hasattr(raw, "name") and hasattr(raw, "arguments"):
-                                tool_calls.append(
-                                    {
+                # Process streaming events
+                async for event in result.stream_events():
+                    if event.type == "run_item_stream_event":
+                        if event.name == "tool_called":
+                            # Extract tool information from the event
+                            if hasattr(event.item, "raw_item"):
+                                raw = event.item.raw_item
+                                if hasattr(raw, "name") and hasattr(raw, "arguments"):
+                                    tool_info = {
                                         "name": raw.name,
                                         "arguments": raw.arguments,
                                     }
-                                )
+                                    tool_calls.append(tool_info)
+                                    # Yield tool call event for real-time display
+                                    yield ("tool", tool_info)
+                        elif event.name == "message_output_created":
+                            # Message content
+                            if hasattr(event.item, "raw_item") and hasattr(event.item.raw_item, "content"):
+                                content = event.item.raw_item.content
+                                messages.append(content)
+                    elif event.type == "raw_response_event":
+                        # Raw streaming content
+                        if hasattr(event.data, "content") and event.data.content:
+                            yield ("content", event.data.content)
 
-                # Remove duplicates while preserving order
+                # Get final result
+                final_result = await result
+                if hasattr(final_result, "final_output"):
+                    final_response = final_result.final_output
+                elif messages:
+                    final_response = messages[-1]
+                else:
+                    final_response = str(final_result)
+
+                # Remove duplicate tools
                 seen = set()
                 unique_tools = []
                 for tool in tool_calls:
@@ -127,21 +141,14 @@ def run_query(query):
                         seen.add(key)
                         unique_tools.append(tool)
 
-                return response, unique_tools
+                yield ("final", (final_response, unique_tools))
 
         except Exception as e:
             logger.error(f"Query failed: {e}")
             raise e
 
-    # Run the async query
-    try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        result = loop.run_until_complete(_run_query())
-        loop.close()
-        return result
-    except Exception as e:
-        raise e
+    # Return the async generator
+    return _run_query_streaming()
 
 
 async def get_available_tools():
@@ -165,12 +172,37 @@ async def get_available_tools():
 
 def test_connection():
     """Test connection to verify setup"""
+    async def _test():
+        try:
+            async with MCPServerStdio(
+                params={
+                    "command": "uv",
+                    "args": ["run", "odoo-mcp-server"],
+                }
+            ) as mcp_server:
+                agent = Agent(
+                    name="Odoo Assistant",
+                    instructions="Test connection to Odoo. Use instance_id 'default'.",
+                    model="gpt-4o",
+                    mcp_servers=[mcp_server]
+                )
+                
+                result = await Runner.run(agent, "List the first 2 partners in Odoo")
+                response = result.final_output if hasattr(result, 'final_output') else str(result)
+                
+                if "Admin" in response or "partner" in response.lower():
+                    return True, "Connection successful! Found partner data."
+                else:
+                    return False, f"Unexpected response: {response}"
+        except Exception as e:
+            return False, str(e)
+    
     try:
-        response, tool_calls = run_query("List the first 2 partners in Odoo")
-        if "Admin" in response or "partner" in response.lower():
-            return True, "Connection successful! Found partner data."
-        else:
-            return False, f"Unexpected response: {response}"
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        result = loop.run_until_complete(_test())
+        loop.close()
+        return result
     except Exception as e:
         return False, str(e)
 
@@ -280,27 +312,56 @@ if prompt := st.chat_input("Ask me anything about your Odoo system...") or st.se
     # Generate response
     with st.chat_message("assistant"):
         message_placeholder = st.empty()
+        tool_placeholder = st.container()
+        
+        # Containers for streaming data
+        response_text = ""
+        tool_calls = []
+        displayed_tools = set()
 
         try:
-            with st.spinner("Processing your request..."):
-                response, tool_calls = run_query(prompt)
+            # Process streaming response
+            async def process_stream():
+                nonlocal response_text, tool_calls
+                
+                async for event_type, data in run_query_streaming(prompt):
+                    if event_type == "tool":
+                        # Real-time tool display
+                        tool_key = f"{data['name']}:{data['arguments']}"
+                        if tool_key not in displayed_tools:
+                            displayed_tools.add(tool_key)
+                            with tool_placeholder:
+                                with st.expander(f"🛠️ Using: {data['name']}", expanded=True):
+                                    try:
+                                        args = json.loads(data["arguments"])
+                                        st.code(json.dumps(args, indent=2), language="json")
+                                    except Exception:
+                                        st.code(data["arguments"], language="text")
+                    
+                    elif event_type == "content":
+                        # Streaming content (if available)
+                        response_text += data
+                        message_placeholder.markdown(response_text + "▌")
+                    
+                    elif event_type == "final":
+                        # Final response and all tools
+                        final_response, all_tools = data
+                        response_text = final_response
+                        tool_calls = all_tools
+                        message_placeholder.markdown(response_text)
+                        
+                        # Update tool display with final count
+                        if tool_calls and len(tool_calls) > len(displayed_tools):
+                            with tool_placeholder:
+                                st.info(f"Total tools used: {len(tool_calls)}")
+                
+                return response_text, tool_calls
 
-            message_placeholder.markdown(response)
-
-            # Add collapsible tool usage details
-            if tool_calls:
-                with st.expander(f"🛠️ Tools Used ({len(tool_calls)})"):
-                    for tool in tool_calls:
-                        st.markdown(f"**{tool['name']}**")
-                        try:
-                            # Pretty print JSON arguments
-                            import json
-
-                            args = json.loads(tool["arguments"])
-                            st.code(json.dumps(args, indent=2), language="json")
-                        except Exception:
-                            # Fallback to raw display if not valid JSON
-                            st.code(tool["arguments"], language="text")
+            # Run the async stream processing
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            response, tool_calls = loop.run_until_complete(process_stream())
+            loop.close()
 
             # Store message with tool information
             message_data = {"role": "assistant", "content": response}
