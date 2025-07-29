@@ -10,6 +10,7 @@ import os
 from dotenv import load_dotenv
 import logging
 import json
+import time
 
 # Load environment variables
 load_dotenv()
@@ -88,12 +89,28 @@ def run_query_streaming(query):
 
                 # Check if using Claude (Anthropic) - use non-streaming for now due to compatibility
                 if claude_client:
+                    # Send processing messages
+                    yield ("processing", "🤔 Thinking...")
+                    await asyncio.sleep(0.1)  # Small delay to ensure UI updates
+                    
                     # Use non-streaming mode for Anthropic
+                    yield ("processing", "🔍 Analyzing your request...")
+                    
+                    # Create a simple progress tracker
+                    start_time = time.time()
+                    
                     result = await Runner.run(
                         agent,
                         query,
                         max_turns=40,
                     )
+                    
+                    elapsed = time.time() - start_time
+                    if elapsed > 2:
+                        yield ("processing", "⚙️ Processing tools...")
+                        await asyncio.sleep(0.1)
+                    
+                    yield ("processing", "📝 Preparing response...")
                     
                     # Extract response
                     if hasattr(result, "final_output"):
@@ -368,7 +385,11 @@ if prompt := st.chat_input("Ask me anything about your Odoo system...") or st.se
         async def process_stream():
             
             async for event_type, data in run_query_streaming(prompt):
-                if event_type == "tool":
+                if event_type == "processing":
+                    # Show processing indicator
+                    message_placeholder.markdown(f"{data}")
+                
+                elif event_type == "tool":
                     # Real-time tool display
                     tool_key = f"{data['name']}:{data['arguments']}"
                     if tool_key not in stream_data["displayed_tools"]:
