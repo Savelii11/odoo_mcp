@@ -3,7 +3,7 @@
 import streamlit as st
 import asyncio
 import nest_asyncio
-from agents import Agent, Runner
+from agents import Agent, Runner, SQLiteSession
 from agents.mcp import MCPServerStdio
 from openai import AsyncOpenAI
 from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 import logging
 import json
 import time
+import uuid
 
 # Apply nest_asyncio to handle event loop conflicts
 nest_asyncio.apply()
@@ -43,6 +44,8 @@ st.set_page_config(page_title="Odoo AI Assistant", page_icon="🤖", layout="wid
 # Initialize session state
 if "messages" not in st.session_state:
     st.session_state.messages = []
+if "conversation_id" not in st.session_state:
+    st.session_state.conversation_id = str(uuid.uuid4())
 
 
 def run_query_streaming(query):
@@ -94,6 +97,9 @@ def run_query_streaming(query):
                     mcp_servers=[mcp_server],
                 )
 
+                # Create a session for this conversation
+                session = SQLiteSession(st.session_state.conversation_id)
+
                 # Determine if we should use streaming based on the model type
                 use_streaming = True
 
@@ -124,6 +130,7 @@ def run_query_streaming(query):
                         agent,
                         query,
                         max_turns=100,
+                        session=session,  # Use session for conversation history
                     )
 
                     elapsed = time.time() - start_time
@@ -186,11 +193,12 @@ def run_query_streaming(query):
                         agent,
                         query,
                         max_turns=40,  # Increased from default to allow more complex interactions
+                        session=session,  # Use session for conversation history
                     )
 
                     # Stream data containers
                     tool_calls = []
-                    messages = []
+                    stream_messages = []
                     final_response = ""
                     chunk_buffer = ""
 
@@ -218,7 +226,7 @@ def run_query_streaming(query):
                                     event.item.raw_item, "content"
                                 ):
                                     content = event.item.raw_item.content
-                                    messages.append(content)
+                                    stream_messages.append(content)
                         elif event.type == "raw_response_event":
                             # Raw streaming content - handle different event structures
                             content = None
@@ -253,9 +261,9 @@ def run_query_streaming(query):
                     # For streaming, the response is built from the chunks
                     if chunk_buffer:
                         final_response = chunk_buffer
-                    elif messages:
+                    elif stream_messages:
                         # Extract text from message if it's an object
-                        last_msg = messages[-1]
+                        last_msg = stream_messages[-1]
                         if isinstance(last_msg, list) and last_msg:
                             # Extract text from ResponseOutputText objects
                             text_parts = []
@@ -282,6 +290,7 @@ def run_query_streaming(query):
                         agent,
                         query,
                         max_turns=40,
+                        session=session,  # Use session for conversation history
                     )
 
                     # Extract response from non-streaming result
@@ -374,6 +383,13 @@ with st.sidebar:
     for example in examples:
         if st.button(example, key=f"ex_{hash(example)}"):
             st.session_state.next_prompt = example
+
+    # Clear conversation button
+    st.divider()
+    if st.button("🔄 Clear Conversation", use_container_width=True):
+        st.session_state.messages = []
+        st.session_state.conversation_id = str(uuid.uuid4())
+        st.rerun()
 
 # Chat interface
 
