@@ -142,12 +142,13 @@ else:
 ```
 
 ### Real-Time Tool Usage Display
-**Track AI Actions in Real-Time**: See MCP tools as they are being used:
-- **Live Updates**: Tools appear instantly as they're called
-- **Expanded View**: Each tool shows with its arguments while running
+**Track AI Actions**: See MCP tools as they are being used:
+- **Live Updates** (OpenAI only): Tools appear instantly as they're called
+- **Post-completion Display** (Claude): Tools shown after response completes
+- **Expanded View**: Each tool shows with its arguments
 - **Pretty JSON**: Arguments are formatted for easy reading
 - **Historical View**: Tool usage preserved in chat history
-- **Streaming Support**: Uses OpenAI Agents SDK streaming for real-time updates
+- **Streaming Support**: Real-time updates for OpenAI models only
 
 ### Extended Conversations
 **Longer Interactions**: Now supports up to 40 turns (increased from default):

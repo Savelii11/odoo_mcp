@@ -1,15 +1,18 @@
-# Real-Time Tool Usage Display Demo
+# Tool Usage Display Demo
 
-The Streamlit app now displays MCP tools **in real-time** as they are being used!
+The Streamlit app displays MCP tools as they are being used!
 
 ## How It Works
 
-1. **Streaming Mode**: The app uses OpenAI Agents SDK's `run_streamed` method to receive events as they happen
+1. **For OpenAI Models**: Real-time streaming mode
+   - Uses `run_streamed` method to receive events as they happen
+   - Tools appear instantly as they're called
+   - Live updates with expanded view
 
-2. **Real-Time Display**: As soon as a tool is called, it appears in the chat with:
-   - 🛠️ Tool name in an expanded view
-   - Pretty-printed JSON arguments
-   - Live updates as more tools are called
+2. **For Claude (Anthropic)**: Post-completion display
+   - Due to compatibility limitations, uses non-streaming mode
+   - Tools are shown after the response completes
+   - All tools displayed at once with collapsible views
 
 3. **Tool Types**: Common MCP tools you'll see:
    - `odoo_search_simple` - To search for records
