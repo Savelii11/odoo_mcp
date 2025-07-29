@@ -86,7 +86,49 @@ def run_query_streaming(query):
                     mcp_servers=[mcp_server],
                 )
 
-                # Use streaming mode
+                # Check if using Claude (Anthropic) - use non-streaming for now due to compatibility
+                if claude_client:
+                    # Use non-streaming mode for Anthropic
+                    result = await Runner.run(
+                        agent,
+                        query,
+                        max_turns=40,
+                    )
+                    
+                    # Extract response
+                    if hasattr(result, "final_output"):
+                        response = result.final_output
+                    elif hasattr(result, "messages") and result.messages:
+                        response = result.messages[-1].content
+                    else:
+                        response = str(result)
+                    
+                    # Extract tool calls
+                    tool_calls = []
+                    if hasattr(result, "new_items"):
+                        for item in result.new_items:
+                            if type(item).__name__ == "ToolCallItem" and hasattr(item, "raw_item"):
+                                raw = item.raw_item
+                                if hasattr(raw, "name") and hasattr(raw, "arguments"):
+                                    tool_calls.append({
+                                        "name": raw.name,
+                                        "arguments": raw.arguments,
+                                    })
+                    
+                    # Remove duplicates
+                    seen = set()
+                    unique_tools = []
+                    for tool in tool_calls:
+                        key = f"{tool['name']}:{tool['arguments']}"
+                        if key not in seen:
+                            seen.add(key)
+                            unique_tools.append(tool)
+                    
+                    # Return in expected format
+                    yield ("final", (response, unique_tools))
+                    return
+                
+                # Use streaming mode for OpenAI
                 result = Runner.run_streamed(
                     agent,
                     query,
@@ -218,10 +260,11 @@ with st.sidebar:
     # Show which AI model is being used
     if os.getenv("ANTHROPIC_API_KEY"):
         st.success("🤖 **AI Model**: Claude 4 Sonnet (Anthropic)")
-        st.caption("Using Anthropic API with OpenAI-compatible client")
+        st.caption("Using Anthropic API (Note: Real-time tool display not available)")
     else:
         model_name = os.getenv("OPENAI_MODEL", "gpt-4o")
         st.info(f"🤖 **AI Model**: {model_name} (OpenAI)")
+        st.caption("Real-time tool display enabled with streaming")
 
     # Test connection button
     if st.button("🔍 Test Connection"):
@@ -350,10 +393,17 @@ if prompt := st.chat_input("Ask me anything about your Odoo system...") or st.se
                     stream_data["tool_calls"] = all_tools
                     message_placeholder.markdown(stream_data["response_text"])
                     
-                    # Update tool display with final count
-                    if stream_data["tool_calls"] and len(stream_data["tool_calls"]) > len(stream_data["displayed_tools"]):
+                    # Display tools after completion for non-streaming mode
+                    if stream_data["tool_calls"]:
                         with tool_placeholder:
-                            st.info(f"Total tools used: {len(stream_data['tool_calls'])}")
+                            # Show all tools at once for Claude
+                            for tool in stream_data["tool_calls"]:
+                                with st.expander(f"🛠️ Used: {tool['name']}", expanded=False):
+                                    try:
+                                        args = json.loads(tool["arguments"])
+                                        st.code(json.dumps(args, indent=2), language="json")
+                                    except Exception:
+                                        st.code(tool["arguments"], language="text")
             
             return stream_data["response_text"], stream_data["tool_calls"]
 
