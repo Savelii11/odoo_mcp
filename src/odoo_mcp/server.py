@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 
-from .connection import ConnectionPoolManager
+from .connection import ConnectionPoolManager, OdooConnectionConfig
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
@@ -28,10 +28,42 @@ async def lifespan(mcp: "FastMCP[Any]") -> AsyncIterator[dict[str, Any]]:
     connection_pool = ConnectionPoolManager()
     await connection_pool.initialize()
 
+    # Load environment variables
+    from dotenv import load_dotenv
+
+    load_dotenv()
+
+    # Add default connection from environment variables if available
+    odoo_url = os.getenv("ODOO_URL")
+    odoo_database = os.getenv("ODOO_DATABASE")
+    odoo_username = os.getenv("ODOO_USERNAME")
+    odoo_password = os.getenv("ODOO_PASSWORD")
+
+    if all([odoo_url, odoo_database, odoo_username, odoo_password]):
+        # Create default connection config
+        default_config = OdooConnectionConfig(
+            url=odoo_url,
+            database=odoo_database,
+            username=odoo_username,
+            password=odoo_password,
+            timeout=int(os.getenv("ODOO_TIMEOUT", "30")),
+            max_connections=int(os.getenv("ODOO_MAX_CONNECTIONS", "10")),
+        )
+
+        # Add the default connection
+        await connection_pool.add_connection("default", default_config)
+        print(
+            f"✅ Added default Odoo connection to {odoo_url} (database: {odoo_database})"
+        )
+    else:
+        print(
+            "⚠️  No default Odoo connection configured. Set ODOO_URL, ODOO_DATABASE, ODOO_USERNAME, and ODOO_PASSWORD environment variables."
+        )
+
     # Import here to avoid circular imports
     from .prompts import PromptRegistry
     from .resources import ResourceHandler
-    from .tools import ToolRegistry
+    from .tools_fixed import ToolRegistry  # Use fixed tools with OpenAI-compatible schemas
     from .types import ServerContext
 
     # Initialize registries with dependencies

@@ -3,7 +3,7 @@ name = "odoo-mcp-server"
 version = "0.1.0"
 description = "MCP server for Odoo ERP integration with AI agents"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 authors = [
     {name = "Source", email = "dev@source.com"}
 ]
