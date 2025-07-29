@@ -314,21 +314,22 @@ if prompt := st.chat_input("Ask me anything about your Odoo system...") or st.se
         message_placeholder = st.empty()
         tool_placeholder = st.container()
         
-        # Containers for streaming data (defined outside try block for nonlocal access)
-        response_text = ""
-        tool_calls = []
-        displayed_tools = set()
+        # Containers for streaming data (using dict for mutable access in closure)
+        stream_data = {
+            "response_text": "",
+            "tool_calls": [],
+            "displayed_tools": set()
+        }
         
         # Process streaming response
         async def process_stream():
-            nonlocal response_text, tool_calls
             
             async for event_type, data in run_query_streaming(prompt):
                 if event_type == "tool":
                     # Real-time tool display
                     tool_key = f"{data['name']}:{data['arguments']}"
-                    if tool_key not in displayed_tools:
-                        displayed_tools.add(tool_key)
+                    if tool_key not in stream_data["displayed_tools"]:
+                        stream_data["displayed_tools"].add(tool_key)
                         with tool_placeholder:
                             with st.expander(f"🛠️ Using: {data['name']}", expanded=True):
                                 try:
@@ -339,22 +340,22 @@ if prompt := st.chat_input("Ask me anything about your Odoo system...") or st.se
                 
                 elif event_type == "content":
                     # Streaming content (if available)
-                    response_text += data
-                    message_placeholder.markdown(response_text + "▌")
+                    stream_data["response_text"] += data
+                    message_placeholder.markdown(stream_data["response_text"] + "▌")
                 
                 elif event_type == "final":
                     # Final response and all tools
                     final_response, all_tools = data
-                    response_text = final_response
-                    tool_calls = all_tools
-                    message_placeholder.markdown(response_text)
+                    stream_data["response_text"] = final_response
+                    stream_data["tool_calls"] = all_tools
+                    message_placeholder.markdown(stream_data["response_text"])
                     
                     # Update tool display with final count
-                    if tool_calls and len(tool_calls) > len(displayed_tools):
+                    if stream_data["tool_calls"] and len(stream_data["tool_calls"]) > len(stream_data["displayed_tools"]):
                         with tool_placeholder:
-                            st.info(f"Total tools used: {len(tool_calls)}")
+                            st.info(f"Total tools used: {len(stream_data['tool_calls'])}")
             
-            return response_text, tool_calls
+            return stream_data["response_text"], stream_data["tool_calls"]
 
         try:
             # Run the async stream processing
