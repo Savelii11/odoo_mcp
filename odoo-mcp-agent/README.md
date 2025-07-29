@@ -187,10 +187,10 @@ agent = Agent(
 
 ### Schema Validation Fix
 **Problem**: OpenAI Agents SDK rejected complex Union type schemas for `odoo_search`
-**Solution**: Created simplified, OpenAI-compatible tool schemas in `tools_fixed.py`:
-- Replaced complex `OdooSearchDomain` with simple field/operator/value parameters
-- Added `additionalProperties: false` and proper array `items` specifications
-- Modified server.py to use `tools_fixed.ToolRegistry`
+**Solution**: The MCP server provides OpenAI-compatible tool schemas:
+- Uses simple field/operator/value parameters for search domains
+- All parameters properly formatted with correct types
+- Optional parameters have proper defaults
 
 **Result**: ✅ Agent now successfully processes all Odoo queries!
 
