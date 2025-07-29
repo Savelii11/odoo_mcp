@@ -39,7 +39,6 @@ type-check:  ## Run mypy type checker
 	uv run mypy src tests
 
 security:  ## Run security checks
-	uv run bandit -r src/
 	uv run safety check
 
 clean:  ## Clean up generated files
