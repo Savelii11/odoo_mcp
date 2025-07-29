@@ -63,7 +63,9 @@ async def lifespan(mcp: "FastMCP[Any]") -> AsyncIterator[dict[str, Any]]:
     # Import here to avoid circular imports
     from .prompts import PromptRegistry
     from .resources import ResourceHandler
-    from .tools_fixed import ToolRegistry  # Use fixed tools with OpenAI-compatible schemas
+    from .tools_fixed import (
+        ToolRegistry,  # Use fixed tools with OpenAI-compatible schemas
+    )
     from .types import ServerContext
 
     # Initialize registries with dependencies
