@@ -2,6 +2,7 @@
 
 import streamlit as st
 import asyncio
+import nest_asyncio
 from agents import Agent, Runner
 from agents.mcp import MCPServerStdio
 from openai import AsyncOpenAI
@@ -12,6 +13,9 @@ import logging
 import json
 import time
 
+# Apply nest_asyncio to handle event loop conflicts
+nest_asyncio.apply()
+
 # Load environment variables
 load_dotenv()
 
@@ -19,7 +23,10 @@ load_dotenv()
 # Create OpenAI-compatible client for Anthropic Claude
 def create_claude_client():
     """Create AsyncOpenAI client configured for Anthropic"""
-    if os.getenv("ANTHROPIC_API_KEY"):
+    # Check if we should use OpenAI instead of Anthropic
+    use_openai = os.getenv("USE_OPENAI", "").lower() in ["true", "1", "yes"]
+
+    if os.getenv("ANTHROPIC_API_KEY") and not use_openai:
         return AsyncOpenAI(
             base_url="https://api.anthropic.com/v1/", api_key=os.getenv("ANTHROPIC_API_KEY")
         )
@@ -60,7 +67,7 @@ def run_query_streaming(query):
                     )
                 else:
                     # Use standard OpenAI model
-                    model = os.getenv("OPENAI_MODEL", "gpt-4o")
+                    model = os.getenv("OPENAI_MODEL", "o4-mini-2025-04-16")
 
                 agent = Agent(
                     name="Odoo Assistant",
@@ -87,13 +94,27 @@ def run_query_streaming(query):
                     mcp_servers=[mcp_server],
                 )
 
-                # Check if using Claude (Anthropic) - use non-streaming for now due to compatibility
-                if claude_client:
-                    # Send processing messages
+                # Determine if we should use streaming based on the model type
+                use_streaming = True
+
+                # Check if we're using an OpenAI model (not Claude through OpenAI client)
+                if isinstance(model, str):
+                    # Direct OpenAI model string - definitely use streaming
+                    use_streaming = True
+                elif isinstance(model, OpenAIChatCompletionsModel):
+                    # Check if it's a Claude model wrapped in OpenAI client
+                    model_name = getattr(model, "model", "")
+                    if "claude" in str(model_name).lower():
+                        use_streaming = False
+                    else:
+                        # OpenAI model through OpenAIChatCompletionsModel - use streaming
+                        use_streaming = True
+
+                if not use_streaming:
+                    # Use non-streaming mode for Anthropic Claude
                     yield ("processing", "🤔 Thinking...")
                     await asyncio.sleep(0.5)  # Small delay to ensure UI updates
 
-                    # Use non-streaming mode for Anthropic
                     yield ("processing", "🔍 Analyzing your request...")
 
                     # Create a simple progress tracker
@@ -102,7 +123,7 @@ def run_query_streaming(query):
                     result = await Runner.run(
                         agent,
                         query,
-                        max_turns=40,
+                        max_turns=100,
                     )
 
                     elapsed = time.time() - start_time
@@ -115,6 +136,16 @@ def run_query_streaming(query):
                     # Extract response
                     if hasattr(result, "final_output"):
                         response = result.final_output
+                        # If response is a list of objects, extract text
+                        if isinstance(response, list) and response:
+                            # Extract text from ResponseOutputText objects
+                            text_parts = []
+                            for item in response:
+                                if hasattr(item, "text"):
+                                    text_parts.append(item.text)
+                                elif hasattr(item, "content"):
+                                    text_parts.append(item.content)
+                            response = "\n".join(text_parts) if text_parts else str(response)
                     elif hasattr(result, "messages") and result.messages:
                         response = result.messages[-1].content
                     else:
@@ -147,53 +178,145 @@ def run_query_streaming(query):
                     yield ("final", (response, unique_tools))
                     return
 
-                # Use streaming mode for OpenAI
-                result = Runner.run_streamed(
-                    agent,
-                    query,
-                    max_turns=40,  # Increased from default to allow more complex interactions
-                )
+                # Use streaming mode for OpenAI and other models
+                logger.info(f"Starting streaming mode with model: {model}")
 
-                # Stream data containers
-                tool_calls = []
-                messages = []
-                final_response = ""
+                try:
+                    result = Runner.run_streamed(
+                        agent,
+                        query,
+                        max_turns=40,  # Increased from default to allow more complex interactions
+                    )
 
-                # Process streaming events
-                async for event in result.stream_events():
-                    if event.type == "run_item_stream_event":
-                        if event.name == "tool_called":
-                            # Extract tool information from the event
-                            if hasattr(event.item, "raw_item"):
-                                raw = event.item.raw_item
+                    # Stream data containers
+                    tool_calls = []
+                    messages = []
+                    final_response = ""
+                    chunk_buffer = ""
+
+                    # Immediately yield that we're starting
+                    yield ("processing", "🔄 Processing your request...")
+
+                    # Process streaming events
+                    async for event in result.stream_events():
+                        if event.type == "run_item_stream_event":
+                            if event.name == "tool_called":
+                                # Extract tool information from the event
+                                if hasattr(event.item, "raw_item"):
+                                    raw = event.item.raw_item
+                                    if hasattr(raw, "name") and hasattr(raw, "arguments"):
+                                        tool_info = {
+                                            "name": raw.name,
+                                            "arguments": raw.arguments,
+                                        }
+                                        tool_calls.append(tool_info)
+                                        # Yield tool call event for real-time display
+                                        yield ("tool", tool_info)
+                            elif event.name == "message_output_created":
+                                # Message content
+                                if hasattr(event.item, "raw_item") and hasattr(
+                                    event.item.raw_item, "content"
+                                ):
+                                    content = event.item.raw_item.content
+                                    messages.append(content)
+                        elif event.type == "raw_response_event":
+                            # Raw streaming content - handle different event structures
+                            content = None
+
+                            # Try different ways to extract content based on OpenAI streaming format
+                            if hasattr(event, "data"):
+                                if hasattr(event.data, "choices") and event.data.choices:
+                                    # Standard OpenAI streaming format
+                                    choice = event.data.choices[0]
+                                    if hasattr(choice, "delta"):
+                                        delta = choice.delta
+                                        if hasattr(delta, "content") and delta.content:
+                                            content = delta.content
+                                        elif hasattr(delta, "tool_calls"):
+                                            # Handle streaming tool calls
+                                            for tool_call in delta.tool_calls:
+                                                if hasattr(tool_call, "function"):
+                                                    tc_info = {
+                                                        "name": tool_call.function.name,
+                                                        "arguments": tool_call.function.arguments
+                                                        or "",
+                                                    }
+                                                    yield ("tool", tc_info)
+                                elif hasattr(event.data, "content") and event.data.content:
+                                    # Fallback for other streaming formats
+                                    content = event.data.content
+
+                            if content:
+                                chunk_buffer += content
+                                yield ("content", content)
+
+                    # For streaming, the response is built from the chunks
+                    if chunk_buffer:
+                        final_response = chunk_buffer
+                    elif messages:
+                        # Extract text from message if it's an object
+                        last_msg = messages[-1]
+                        if isinstance(last_msg, list) and last_msg:
+                            # Extract text from ResponseOutputText objects
+                            text_parts = []
+                            for item in last_msg:
+                                if hasattr(item, "text"):
+                                    text_parts.append(item.text)
+                                elif hasattr(item, "content"):
+                                    text_parts.append(item.content)
+                            final_response = "\n".join(text_parts) if text_parts else str(last_msg)
+                        elif hasattr(last_msg, "text"):
+                            final_response = last_msg.text
+                        elif hasattr(last_msg, "content"):
+                            final_response = last_msg.content
+                        else:
+                            final_response = str(last_msg)
+                    else:
+                        final_response = "Response completed."
+
+                except Exception as e:
+                    logger.error(f"Streaming error: {e}")
+                    # Fallback to non-streaming mode on error
+                    yield ("processing", "⚠️ Streaming failed, using standard mode...")
+                    result = await Runner.run(
+                        agent,
+                        query,
+                        max_turns=40,
+                    )
+
+                    # Extract response from non-streaming result
+                    if hasattr(result, "final_output"):
+                        final_response = result.final_output
+                        # If response is a list of objects, extract text
+                        if isinstance(final_response, list) and final_response:
+                            # Extract text from ResponseOutputText objects
+                            text_parts = []
+                            for item in final_response:
+                                if hasattr(item, "text"):
+                                    text_parts.append(item.text)
+                                elif hasattr(item, "content"):
+                                    text_parts.append(item.content)
+                            final_response = (
+                                "\n".join(text_parts) if text_parts else str(final_response)
+                            )
+                    elif hasattr(result, "messages") and result.messages:
+                        final_response = result.messages[-1].content
+                    else:
+                        final_response = str(result)
+
+                    # Extract tool calls from non-streaming result
+                    tool_calls = []
+                    if hasattr(result, "new_items"):
+                        for item in result.new_items:
+                            if type(item).__name__ == "ToolCallItem" and hasattr(item, "raw_item"):
+                                raw = item.raw_item
                                 if hasattr(raw, "name") and hasattr(raw, "arguments"):
-                                    tool_info = {
-                                        "name": raw.name,
-                                        "arguments": raw.arguments,
-                                    }
-                                    tool_calls.append(tool_info)
-                                    # Yield tool call event for real-time display
-                                    yield ("tool", tool_info)
-                        elif event.name == "message_output_created":
-                            # Message content
-                            if hasattr(event.item, "raw_item") and hasattr(
-                                event.item.raw_item, "content"
-                            ):
-                                content = event.item.raw_item.content
-                                messages.append(content)
-                    elif event.type == "raw_response_event":
-                        # Raw streaming content
-                        if hasattr(event.data, "content") and event.data.content:
-                            yield ("content", event.data.content)
-
-                # Get final result
-                final_result = await result
-                if hasattr(final_result, "final_output"):
-                    final_response = final_result.final_output
-                elif messages:
-                    final_response = messages[-1]
-                else:
-                    final_response = str(final_result)
+                                    tool_calls.append(
+                                        {
+                                            "name": raw.name,
+                                            "arguments": raw.arguments,
+                                        }
+                                    )
 
                 # Remove duplicate tools
                 seen = set()
@@ -274,6 +397,10 @@ for message in st.session_state.messages:
                         # Fallback to raw display if not valid JSON
                         st.code(tool["arguments"], language="text")
 
+# Add a streaming status indicator
+if "streaming_active" not in st.session_state:
+    st.session_state.streaming_active = False
+
 # Chat input
 if prompt := st.chat_input("Ask me anything about your Odoo system...") or st.session_state.get(
     "next_prompt"
@@ -297,56 +424,62 @@ if prompt := st.chat_input("Ask me anything about your Odoo system...") or st.se
 
         # Process streaming response
         async def process_stream():
-            async for event_type, data in run_query_streaming(prompt):
-                if event_type == "processing":
-                    # Show processing indicator
-                    message_placeholder.markdown(f"{data}")
+            st.session_state.streaming_active = True
+            try:
+                async for event_type, data in run_query_streaming(prompt):
+                    if event_type == "processing":
+                        # Show processing indicator
+                        message_placeholder.markdown(f"{data}")
 
-                elif event_type == "tool":
-                    # Real-time tool display
-                    tool_key = f"{data['name']}:{data['arguments']}"
-                    if tool_key not in stream_data["displayed_tools"]:
-                        stream_data["displayed_tools"].add(tool_key)
-                        with tool_placeholder:
-                            with st.expander(f"🛠️ Using: {data['name']}", expanded=True):
-                                try:
-                                    args = json.loads(data["arguments"])
-                                    st.code(json.dumps(args, indent=2), language="json")
-                                except Exception:
-                                    st.code(data["arguments"], language="text")
-
-                elif event_type == "content":
-                    # Streaming content (if available)
-                    stream_data["response_text"] += data
-                    message_placeholder.markdown(stream_data["response_text"] + "▌")
-
-                elif event_type == "final":
-                    # Final response and all tools
-                    final_response, all_tools = data
-                    stream_data["response_text"] = final_response
-                    stream_data["tool_calls"] = all_tools
-                    message_placeholder.markdown(stream_data["response_text"])
-
-                    # Display tools after completion for non-streaming mode
-                    if stream_data["tool_calls"]:
-                        with tool_placeholder:
-                            # Show all tools at once for Claude
-                            for tool in stream_data["tool_calls"]:
-                                with st.expander(f"🛠️ Used: {tool['name']}", expanded=False):
+                    elif event_type == "tool":
+                        # Real-time tool display
+                        tool_key = f"{data['name']}:{data['arguments']}"
+                        if tool_key not in stream_data["displayed_tools"]:
+                            stream_data["displayed_tools"].add(tool_key)
+                            with tool_placeholder:
+                                # Create a unique key for each tool call
+                                with st.expander(f"🛠️ Using: {data['name']}", expanded=False):
                                     try:
-                                        args = json.loads(tool["arguments"])
+                                        args = json.loads(data["arguments"])
                                         st.code(json.dumps(args, indent=2), language="json")
                                     except Exception:
-                                        st.code(tool["arguments"], language="text")
+                                        st.code(data["arguments"], language="text")
+
+                    elif event_type == "content":
+                        # Streaming content
+                        stream_data["response_text"] += data
+                        # Show streaming indicator with current content
+                        message_placeholder.markdown(stream_data["response_text"] + "▌")
+
+                    elif event_type == "final":
+                        # Final response and all tools
+                        final_response, all_tools = data
+                        stream_data["response_text"] = final_response
+                        stream_data["tool_calls"] = all_tools
+                        message_placeholder.markdown(stream_data["response_text"])
+
+                        # Display tools after completion for non-streaming mode
+                        # Only show if not already displayed during streaming
+                        if stream_data["tool_calls"] and not stream_data["displayed_tools"]:
+                            with tool_placeholder:
+                                # Show all tools at once for Claude
+                                for tool in stream_data["tool_calls"]:
+                                    with st.expander(f"🛠️ Used: {tool['name']}", expanded=False):
+                                        try:
+                                            args = json.loads(tool["arguments"])
+                                            st.code(json.dumps(args, indent=2), language="json")
+                                        except Exception:
+                                            st.code(tool["arguments"], language="text")
+
+            finally:
+                st.session_state.streaming_active = False
 
             return stream_data["response_text"], stream_data["tool_calls"]
 
         try:
-            # Run the async stream processing
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            response, tool_calls = loop.run_until_complete(process_stream())
-            loop.close()
+            # Run the async stream processing using asyncio.run
+            # This is the recommended way for Streamlit apps
+            response, tool_calls = asyncio.run(process_stream())
 
             # Store message with tool information
             message_data = {"role": "assistant", "content": response}
