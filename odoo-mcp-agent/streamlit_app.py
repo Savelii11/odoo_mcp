@@ -314,49 +314,49 @@ if prompt := st.chat_input("Ask me anything about your Odoo system...") or st.se
         message_placeholder = st.empty()
         tool_placeholder = st.container()
         
-        # Containers for streaming data
+        # Containers for streaming data (defined outside try block for nonlocal access)
         response_text = ""
         tool_calls = []
         displayed_tools = set()
+        
+        # Process streaming response
+        async def process_stream():
+            nonlocal response_text, tool_calls
+            
+            async for event_type, data in run_query_streaming(prompt):
+                if event_type == "tool":
+                    # Real-time tool display
+                    tool_key = f"{data['name']}:{data['arguments']}"
+                    if tool_key not in displayed_tools:
+                        displayed_tools.add(tool_key)
+                        with tool_placeholder:
+                            with st.expander(f"🛠️ Using: {data['name']}", expanded=True):
+                                try:
+                                    args = json.loads(data["arguments"])
+                                    st.code(json.dumps(args, indent=2), language="json")
+                                except Exception:
+                                    st.code(data["arguments"], language="text")
+                
+                elif event_type == "content":
+                    # Streaming content (if available)
+                    response_text += data
+                    message_placeholder.markdown(response_text + "▌")
+                
+                elif event_type == "final":
+                    # Final response and all tools
+                    final_response, all_tools = data
+                    response_text = final_response
+                    tool_calls = all_tools
+                    message_placeholder.markdown(response_text)
+                    
+                    # Update tool display with final count
+                    if tool_calls and len(tool_calls) > len(displayed_tools):
+                        with tool_placeholder:
+                            st.info(f"Total tools used: {len(tool_calls)}")
+            
+            return response_text, tool_calls
 
         try:
-            # Process streaming response
-            async def process_stream():
-                nonlocal response_text, tool_calls
-                
-                async for event_type, data in run_query_streaming(prompt):
-                    if event_type == "tool":
-                        # Real-time tool display
-                        tool_key = f"{data['name']}:{data['arguments']}"
-                        if tool_key not in displayed_tools:
-                            displayed_tools.add(tool_key)
-                            with tool_placeholder:
-                                with st.expander(f"🛠️ Using: {data['name']}", expanded=True):
-                                    try:
-                                        args = json.loads(data["arguments"])
-                                        st.code(json.dumps(args, indent=2), language="json")
-                                    except Exception:
-                                        st.code(data["arguments"], language="text")
-                    
-                    elif event_type == "content":
-                        # Streaming content (if available)
-                        response_text += data
-                        message_placeholder.markdown(response_text + "▌")
-                    
-                    elif event_type == "final":
-                        # Final response and all tools
-                        final_response, all_tools = data
-                        response_text = final_response
-                        tool_calls = all_tools
-                        message_placeholder.markdown(response_text)
-                        
-                        # Update tool display with final count
-                        if tool_calls and len(tool_calls) > len(displayed_tools):
-                            with tool_placeholder:
-                                st.info(f"Total tools used: {len(tool_calls)}")
-                
-                return response_text, tool_calls
-
             # Run the async stream processing
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
