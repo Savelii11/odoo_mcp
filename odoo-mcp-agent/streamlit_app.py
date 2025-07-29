@@ -103,40 +103,20 @@ def run_query(query):
                 # Extract tool usage from result
                 tool_calls = []
 
-                # Method 1: Check new_items for tool calls
+                # Check new_items for tool calls (ToolCallItem type)
                 if hasattr(result, "new_items"):
                     for item in result.new_items:
-                        # Check for different tool call structures
-                        if hasattr(item, "tool_name") and hasattr(item, "arguments"):
-                            tool_calls.append(
-                                {
-                                    "name": item.tool_name,
-                                    "arguments": json.dumps(item.arguments)
-                                    if not isinstance(item.arguments, str)
-                                    else item.arguments,
-                                }
-                            )
-                        elif hasattr(item, "function"):
-                            # OpenAI-style tool calls
-                            tool_calls.append(
-                                {
-                                    "name": getattr(item.function, "name", "Unknown"),
-                                    "arguments": getattr(item.function, "arguments", "{}"),
-                                }
-                            )
-
-                # Method 2: Check messages for tool calls
-                if not tool_calls and hasattr(result, "messages"):
-                    for msg in result.messages:
-                        if hasattr(msg, "tool_calls") and msg.tool_calls:
-                            for tc in msg.tool_calls:
-                                if hasattr(tc, "function"):
-                                    tool_calls.append(
-                                        {
-                                            "name": tc.function.name,
-                                            "arguments": tc.function.arguments,
-                                        }
-                                    )
+                        # Check if it's a ToolCallItem
+                        if type(item).__name__ == "ToolCallItem" and hasattr(item, "raw_item"):
+                            raw = item.raw_item
+                            # Direct access to name and arguments on raw_item
+                            if hasattr(raw, "name") and hasattr(raw, "arguments"):
+                                tool_calls.append(
+                                    {
+                                        "name": raw.name,
+                                        "arguments": raw.arguments,
+                                    }
+                                )
 
                 # Remove duplicates while preserving order
                 seen = set()
