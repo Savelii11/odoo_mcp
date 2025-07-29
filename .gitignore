@@ -90,3 +90,49 @@ dmypy.json
 
 # UV
 .python-versionnode_modules/
+
+# Demo and import files
+*_import_*.py
+*_import_*.log
+*_import_*.json
+import_*.py
+import_*.log
+import_*.json
+demo_*.py
+demo_*.log
+demo_*.json
+analyze_*.py
+create_*.py
+update_*.py
+fix_*.py
+generate_*.py
+quick_*.py
+real_*.py
+simple_*.py
+run_*.py
+enable_*.py
+execute_*.py
+*_demo.py
+*_demo_*.md
+CLEANUP_APPROACHES.md
+stock_reversal_*.py
+force_cleanup_*.py
+advanced_force_*.py
+procurement_*.py
+odoo_bulk_*.py
+product_importer.py
+sku_mapping*.json
+sku_analysis_*.txt
+manual_sku_*.json
+*_SUMMARY.md
+*_UPDATE.md
+*_REPORT.md
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
